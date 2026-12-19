@@ -133,6 +133,7 @@ class Record:
 
 class RCircuit:
     """Build a Stim circuit from named qubit registers.
+    Access the underlying stim circuit with `circuit.to_stim()`
 
     Args:
         *registers: Registers used by the circuit. Names must be unique.
@@ -182,7 +183,14 @@ class RCircuit:
         except KeyError as error:
             raise AssertionError("Record contains a measurement ID from outside this circuit") from error
 
-    def append(self, name: str, qubits: Register | QubitSlice, targets: None | Register | QubitSlice = None):
+    def append(
+        self, 
+        name: str, 
+        qubits: Register | QubitSlice, 
+        targets: None | Register | QubitSlice = None,
+        arg: float | Iterable[float] | None = None,
+        tag: str = ""
+    ):
         """Append a Stim gate to the circuit.
 
         Args:
@@ -190,6 +198,8 @@ class RCircuit:
             qubits: Control, target, or measured qubits.
             targets: Target qubits for a two-qubit gate.
         """
+        gate_data = stim.GateData(name)
+        assert gate_data.is_unitary or gate_data.is_noisy_gate or gate_data.is_reset, f"Unsupported stim gate \"{name}\". Please use `RCircuit.measure` to add measurements"
         qubit_indices = self._resolve_qubits(qubits)
         if stim.gate_data(name).is_two_qubit_gate:
             assert targets is not None, f"No targets given for two-qubit-gate {name}"
@@ -197,7 +207,7 @@ class RCircuit:
             self.circuit.append(name, list(itertools.chain.from_iterable(
                 [*zip(qubit_indices, target_indices)])))
         else:
-            self.circuit.append(name, qubit_indices)
+            self.circuit.append(name, qubit_indices, arg=arg, tag=tag)
 
     def wait(self, microseconds: float):
         """Insert a timed circuit tick.
@@ -281,3 +291,7 @@ class RCircuit:
             record: Measurement results included in the observable.
         """
         self.circuit.append("OBSERVABLE_INCLUDE", self._resolve_record(record), arg=id)
+
+    def to_stim(self) -> stim.Circuit:
+        return self.circuit.copy()
+    
