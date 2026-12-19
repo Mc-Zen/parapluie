@@ -114,7 +114,7 @@ class NoiseModelTests(unittest.TestCase):
         times = []
 
         def noise(circuit, gate_info):
-            times.append(gate_info.time)
+            times.append(gate_info.seconds)
 
         result = NoiseModel(idle=noise).apply(source)
 

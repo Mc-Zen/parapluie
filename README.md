@@ -178,20 +178,20 @@ Callable noise can use the tick duration, measured in seconds:
 import stim
 from parapluie import GateInfo
 
+T2 = 20e-3
 
-def time_dependent_idle(circuit: stim.Circuit,
-                        gate_info: GateInfo) -> None:
-    probability = 0.01 * gate_info.time
-    circuit.append("DEPOLARIZE1", gate_info.targets, probability)
+def dephasing(circuit: stim.Circuit, gate_info: GateInfo):
+    probability = (1 - np.exp(-gate_info.seconds/T2)) / 2
+    circuit.append("Z_Error", gate_info.targets, probability)
 
 
-model = NoiseModel(idle=time_dependent_idle)
+model = NoiseModel(idle=dephasing)
 noisy_circuit = model.apply(circuit.to_stim())
 ```
 
 A callable receives the output circuit and a `GateInfo` object. `GateInfo`
 contains the instruction name in `name`, its Stim targets in `targets`, and the
-timed tick duration in seconds in `time`. The `time` field is `0.0` for
+timed tick duration in `seconds`. The `seconds` field is `0.0` for
 non-tick instructions.
 
 ---
