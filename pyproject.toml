@@ -21,7 +21,7 @@ classifiers = [
 keywords = ["quantum information", "stim", "quantum circuits"]
 dependencies = [
     "numpy >= 1.22",
-    "stim" >= 1.14",
+    "stim >= 1.14",
 ]
 
 
