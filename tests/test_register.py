@@ -1,6 +1,5 @@
 import unittest
 
-import stim
 
 from src.circuitools.rcircuit import (
     Qubit,

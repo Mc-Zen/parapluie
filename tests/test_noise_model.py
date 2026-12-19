@@ -1,0 +1,167 @@
+import unittest
+
+import stim
+
+from src.circuitools.noise_model import NoiseModel
+
+
+class NoiseModelTests(unittest.TestCase):
+    def test_no_noise_returns_equivalent_circuit(self):
+        source = stim.Circuit()
+        source.append("H", [0])
+        source.append("CX", [0, 1])
+
+        result = NoiseModel().apply(source)
+
+        self.assertEqual(str(result), str(source))
+
+    def test_single_qubit_tuple_noise_is_appended(self):
+        source = stim.Circuit("H 0")
+        model = NoiseModel(single_qubit=("DEPOLARIZE1", 0.125))
+
+        result = model.apply(source)
+
+        self.assertEqual(
+            str(result),
+            "H 0\nDEPOLARIZE1(0.125) 0",
+        )
+
+    def test_two_qubit_tuple_noise_is_appended_to_pair_targets(self):
+        source = stim.Circuit("CX 0 1")
+        model = NoiseModel(two_qubit=("DEPOLARIZE2", 0.25))
+
+        result = model.apply(source)
+
+        self.assertEqual(
+            str(result),
+            "CX 0 1\nDEPOLARIZE2(0.25) 0 1",
+        )
+
+    def test_reset_tuple_noise_is_appended_as_init_noise(self):
+        source = stim.Circuit("R 0")
+        model = NoiseModel(init=("X_ERROR", 0.05))
+
+        result = model.apply(source)
+
+        self.assertEqual(str(result), "R 0\nX_ERROR(0.05) 0")
+
+    def test_existing_noisy_gate_is_not_augmented(self):
+        source = stim.Circuit("DEPOLARIZE1(0.1) 0")
+        model = NoiseModel(
+            single_qubit=("DEPOLARIZE1", 0.2),
+            init=("X_ERROR", 0.3),
+        )
+
+        result = model.apply(source)
+
+        self.assertEqual(str(result), str(source))
+
+    def test_callable_noise_receives_circuit_targets_and_time(self):
+        calls = []
+
+        def noise(circuit, targets, time):
+            calls.append((targets, time))
+            circuit.append("Z_ERROR", targets, 0.01)
+
+        source = stim.Circuit()
+        source.append("I", [0], tag="AOD:()")
+        source.append("TICK", [], tag="10us")
+        model = NoiseModel(idle=noise)
+
+        result = model.apply(source)
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([target.value for target in calls[0][0]], [0])
+        self.assertAlmostEqual(calls[0][1], 10e-6)
+        self.assertIn("Z_ERROR(0.01) 0", str(result))
+
+    def test_idle_tick_supports_time_prefixes(self):
+        source = stim.Circuit()
+        source.append("I", [0, 1, 2], tag="AOD:()")
+        source.append("TICK", [], tag="2ns")
+        source.append("TICK", [], tag="3us")
+        source.append("TICK", [], tag="4ms")
+        source.append("TICK", [], tag="5s")
+        times = []
+
+        def noise(circuit, targets, time):
+            times.append(time)
+
+        result = NoiseModel(idle=noise).apply(source)
+
+        self.assertEqual(str(result), str(source))
+        self.assertEqual(times, [2e-9, 3e-6, 4e-3, 5.0])
+
+    def test_unknown_or_untagged_tick_does_not_apply_idle_noise(self):
+        source = stim.Circuit()
+        source.append("TICK")
+        source.append("TICK", [], tag="invalid")
+
+        result = NoiseModel(
+            idle=("DEPOLARIZE1", 0.1),
+        ).apply(source)
+
+        self.assertEqual(str(result), str(source))
+
+    def test_aod_pickup_applies_idle_to_separate_aod_qubits(self):
+        source = stim.Circuit()
+        source.append("I", [0, 1, 2], tag="AOD:(1)")
+        source.append("TICK", [], tag="10us")
+
+        model = NoiseModel(
+            idle=("DEPOLARIZE1", 0.1),
+            idle_aod=("DEPOLARIZE1", 0.2),
+            single_qubit=("X_ERROR", 0.9),
+        )
+
+        result = model.apply(source)
+
+        self.assertNotIn("X_ERROR", str(result))
+        self.assertIn("DEPOLARIZE1(0.1) 0 2", str(result))
+        self.assertIn("DEPOLARIZE1(0.2) 1", str(result))
+
+    def test_aod_drop_clears_aod_set_before_next_tick(self):
+        source = stim.Circuit()
+        source.append("I", [0, 1, 2], tag="AOD:(1)")
+        source.append("I", [], tag="AOD:()")
+        source.append("TICK", [], tag="1us")
+
+        model = NoiseModel(
+            idle=("DEPOLARIZE1", 0.1),
+            idle_aod=("DEPOLARIZE1", 0.2),
+        )
+
+        result = model.apply(source)
+
+        self.assertNotIn("DEPOLARIZE1(0.2)", str(result))
+        self.assertIn("DEPOLARIZE1(0.1) 0 1 2", str(result))
+
+    def test_idle_aod_falls_back_to_idle_noise(self):
+        source = stim.Circuit()
+        source.append("I", [0, 1, 2], tag="AOD:(1)")
+        source.append("TICK", [], tag="1us")
+
+        result = NoiseModel(idle=("DEPOLARIZE1", 0.1)).apply(source)
+
+        self.assertIn("DEPOLARIZE1(0.1) 0 2 1", str(result))
+
+    def test_callable_idle_receives_seconds_for_each_aod_group(self):
+        calls = []
+
+        def noise(circuit, targets, time):
+            calls.append(([target.value for target in targets], time))
+
+        source = stim.Circuit()
+        source.append("I", [0, 1, 2], tag="AOD:(1)")
+        source.append("TICK", [], tag="250ns")
+
+        NoiseModel(idle=noise, idle_aod=noise).apply(source)
+
+        self.assertEqual(calls[0][0], [0, 2])
+        self.assertEqual(calls[1][0], [1])
+        self.assertAlmostEqual(calls[0][1], 250e-9)
+        self.assertAlmostEqual(calls[1][1], 250e-9)
+
+
+if __name__ == "__main__":
+    unittest.main()
