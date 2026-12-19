@@ -1,6 +1,4 @@
-"""
-@author: Mc-Zen
-"""
+"""Noise-model helpers for augmenting Stim circuits."""
 
 from typing import Iterable, Callable
 import stim
@@ -8,9 +6,24 @@ import re
 
 Noise = None | tuple[str, float | Iterable[float]] | Callable[[
     stim.Circuit, list[stim.GateTarget], float], None]
+"""Noise specification: none, a named gate with arguments, or a callable."""
 
 
 class NoiseModel:
+    """Attach reset, idle, and gate noise to a Stim circuit.
+
+    Tuple noise uses a Stim gate name and probability or argument iterable.
+    Callable noise receives the output circuit, target list, and tick duration
+    in seconds.
+
+    Args:
+        init: Noise applied after reset instructions.
+        idle: Noise applied to idle SLM qubits.
+        single_qubit: Noise applied after single-qubit gates.
+        two_qubit: Noise applied after two-qubit gates.
+        idle_aod: Noise applied to idle AOD qubits. Defaults to ``idle``.
+    """
+
     def __init__(
         self,
         init: Noise = None,
@@ -32,6 +45,7 @@ class NoiseModel:
         targets: list[stim.GateTarget],
         time: float = 0
     ):
+        """Append one noise specification to an output circuit."""
         if noise is None:
             return
         if not targets:
@@ -43,6 +57,14 @@ class NoiseModel:
             noise(circuit, targets, time)
 
     def apply(self, circuit: stim.Circuit) -> stim.Circuit:
+        """Return a copy of ``circuit`` with configured noise appended.
+
+        Args:
+            circuit: Source Stim circuit.
+
+        Returns:
+            A new Stim circuit containing the source instructions and noise.
+        """
         result = stim.Circuit()
         self.qubit_ages = [0] * circuit.num_qubits  # in microseconds
         aod_qubits: list[int] = []
