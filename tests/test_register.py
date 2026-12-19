@@ -1,7 +1,7 @@
 import unittest
 
 
-from parapluie.circuit import (
+from src.parapluie.circuit import (
     Qubit,
     Record,
     Register,
