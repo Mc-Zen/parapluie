@@ -47,7 +47,7 @@ class QubitSlice:
         return len(self.qubits)
 
     def __repr__(self):
-        return f"QubitSlice[{', '.join([q.register.name + str(q.index) for q in self.qubits])}"
+        return f"QubitSlice[{', '.join([q.register.name + str(q.index) for q in self.qubits])}]"
 
 
 class Register:
@@ -87,7 +87,7 @@ class Record:
         elif isinstance(indices, int):
             indices = [indices]
         for q in indices:
-            assert 0 <= q <= len(
+            assert 0 <= q < len(
                 self), f"Tried to access out-of-bounds bit {q} of record of size {len(self.ids)} bit"
         return Record([self.ids[i] for i in indices])
 
@@ -127,7 +127,20 @@ class RCircuit:
 
     def _resolve_record(self, record: Record) -> list[stim.GateTarget]:
         num_measurements = sum([len(record) for record in self.records])
-        return [stim.target_rec(index - num_measurements) for index in record.ids]
+        measurement_positions: dict[int, int] = {}
+        position = 0
+        for saved_record in self.records:
+            for record_id in saved_record.ids:
+                measurement_positions[record_id] = position
+                position += 1
+
+        try:
+            return [
+                stim.target_rec(measurement_positions[record_id] - num_measurements)
+                for record_id in record.ids
+            ]
+        except KeyError as error:
+            raise AssertionError("Record contains a measurement ID from outside this circuit") from error
 
     def append(self, name: str, qubits: Register | QubitSlice, targets: None | Register | QubitSlice = None):
         qubit_indices = self._resolve_qubits(qubits)
@@ -157,16 +170,16 @@ class RCircuit:
 
     def measure(self, qubits: Register | QubitSlice, basis: Literal["X", "Y", "Z"] = "Z", relabel: None | list[int] = None) -> Record:
         assert basis in ("X", "Z", "Y")
-        self.append("M" + basis, qubits)
-
         first_id = sum([len(record) for record in self.records])
         measurement_records = list(range(0, len(qubits)))
         if relabel is not None:
             assert len(relabel) == len(measurement_records)
+            assert sorted(relabel) == measurement_records
             measurement_records = [first_id + relabel[r] for r in measurement_records]
         else:
             measurement_records = [first_id + r for r in measurement_records]
 
+        self.append("M" + basis, qubits)
         record = Record(measurement_records)
         self.records.append(record)
         return record
@@ -181,4 +194,4 @@ class RCircuit:
             "C" + pauli, list(itertools.chain.from_iterable([*zip(measurement_indices, qubit_indices)])))
 
     def add_observable(self, id: int, record: Record):
-        self.circuit.append(f"OBSERVABLE_INCLUDE({id})", self._resolve_record(record))
+        self.circuit.append("OBSERVABLE_INCLUDE", self._resolve_record(record), arg=id)
