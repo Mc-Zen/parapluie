@@ -1,7 +1,7 @@
 import unittest
 
 
-from src.circuitools.rcircuit import (
+from parapluie.circuit import (
     Qubit,
     Record,
     Register,

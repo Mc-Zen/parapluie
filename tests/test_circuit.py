@@ -2,7 +2,7 @@ import unittest
 
 import stim
 
-from src.circuitools.rcircuit import (
+from parapluie.circuit import (
     RCircuit,
     Record,
     Register,

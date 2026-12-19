@@ -10,4 +10,4 @@ Provides transformations between several (normalized) quantum weight enumerators
 """
 
 from .noise_model import NoiseModel
-from .rcircuit import *
+from .circuit import *

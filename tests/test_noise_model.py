@@ -2,7 +2,7 @@ import unittest
 
 import stim
 
-from src.circuitools.noise_model import NoiseModel
+from src.parapluie.noise_model import NoiseModel
 
 
 class NoiseModelTests(unittest.TestCase):
