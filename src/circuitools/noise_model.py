@@ -1,0 +1,83 @@
+"""
+@author: Mc-Zen
+"""
+
+from typing import  Iterable, Callable
+import stim
+
+
+Noise = None | tuple[str, float | Iterable[float]
+                     ] | Callable[[stim.Circuit, list[stim.GateTarget], float], None]
+
+
+class NoiseModel:
+    def __init__(
+        self,
+        init: Noise = None,
+        idle: Noise = None,
+        single_qubit: Noise = None,
+        two_qubit: Noise = None,
+        idle_aod: Noise = None
+    ):
+        self.init = init
+        self.idle = idle
+        self.idle_aod = idle_aod if idle_aod is not None else idle
+        self.single_qubit = single_qubit
+        self.two_qubit = two_qubit
+
+    def _apply_noise(
+        self,
+        circuit: stim.Circuit,
+        noise: Noise,
+        targets: list[stim.GateTarget],
+        time: float = 0
+    ):
+        if noise is None:
+            return
+        if isinstance(noise, tuple):
+            name, args = noise
+            circuit.append(name, targets, args)
+        elif callable(noise):
+            noise(circuit, targets, time)
+
+    def apply(self, circuit: stim.Circuit) -> stim.Circuit:
+        result = stim.Circuit()
+        self.qubit_ages = [0] * circuit.num_qubits  # in microseconds
+        aod_qubits: list[int] = []
+        for instruction in circuit:
+            result.append(instruction)
+
+            gate_data = stim.GateData(instruction.name)
+            if gate_data.is_noisy_gate:
+                continue
+            targets = instruction.targets_copy()
+            idle_qubits = [qubit for qubit in range(
+                circuit.num_qubits) if qubit not in targets]
+            if gate_data.is_single_qubit_gate:
+                self._apply_noise(result, self.single_qubit, targets)
+            elif gate_data.is_two_qubit_gate:
+                self._apply_noise(result, self.two_qubit, targets)
+            elif gate_data.is_reset:
+                self._apply_noise(result, self.init, targets)
+            elif gate_data.name == "TICK" and instruction.tag != "":
+                match = re.match("(([0-9]*[.])?[0-9]+)([num]?)s", instruction.tag)
+                if match is not None:
+                    value, prefix = match.groups()
+                    value = float(value)
+                    if prefix == "n":
+                        value *= 1e-9
+                    elif prefix == "u":
+                        value *= 1e-6
+                    elif prefix == "m":
+                        value *= 1e-3
+                    seconds = value
+                    qubits = list(range(circuit.num_qubits))
+                    slm_qubits = [stim.GateTarget(qubit)
+                                  for qubit in qubits if qubit not in aod_qubits]
+                    self._apply_noise(result, self.idle, slm_qubits, time=seconds)
+                    self._apply_noise(result, self.idle_aod, [
+                                      stim.GateTarget(q) for q in aod_qubits], time=seconds)
+            elif gate_data.name == "I" and "AOD" in instruction.tag:
+                pass
+            pass
+        return result

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "circuitools"
+version = "0.1.0"
+description = "A stim circuit wrapper with registers"
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [{ name = "Mc-Zen" }]
+license = { file = "LICENSE.txt" }
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Intended Audience :: Science/Research",
+]
+keywords = ["quantum information", "stim", "quantum circuits"]
+dependencies = [
+    "numpy >= 1.22",
+    "stim" >= 1.14",
+]
+
+
+
+[project.urls]
+"Homepage" = "https://github.com/Mc-Zen/circuitools"
+"Bug Tracker" = "https://github.com/Mc-Zen/circuitools/issues"
