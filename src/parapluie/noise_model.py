@@ -4,17 +4,25 @@ from typing import Iterable, Callable
 import stim
 import re
 
+class GateInfo:
+    def __init__(self, name: str, targets: list[stim.GateTarget], seconds: float = 0.):
+        self.name = name
+        self.targets = targets
+        self.seconds = seconds
+
 Noise = None | tuple[str, float | Iterable[float]] | Callable[[
-    stim.Circuit, list[stim.GateTarget], float], None]
+    stim.Circuit, GateInfo], None]
 """Noise specification: none, a named gate with arguments, or a callable."""
+
+
 
 
 class NoiseModel:
     """Attach reset, idle, and gate noise to a Stim circuit.
 
     Tuple noise uses a Stim gate name and probability or argument iterable.
-    Callable noise receives the output circuit, target list, and tick duration
-    in seconds.
+    Callable noise receives the output circuit and a :class:`GateInfo` containing
+    the gate name, target list, and tick duration in seconds.
 
     Args:
         init: Noise applied after reset instructions.
@@ -42,19 +50,18 @@ class NoiseModel:
         self,
         circuit: stim.Circuit,
         noise: Noise,
-        targets: list[stim.GateTarget],
-        time: float = 0
+        gate_info: GateInfo,
     ):
         """Append one noise specification to an output circuit."""
         if noise is None:
             return
-        if not targets:
+        if not gate_info.targets:
             return
         if isinstance(noise, tuple):
             name, args = noise
-            circuit.append(name, targets, args)
+            circuit.append(name, gate_info.targets, args)
         elif callable(noise):
-            noise(circuit, targets, time)
+            noise(circuit, gate_info)
 
     def apply(self, circuit: stim.Circuit) -> stim.Circuit:
         """Return a copy of ``circuit`` with configured noise appended.
@@ -88,12 +95,15 @@ class NoiseModel:
                             if qubit.strip()
                         ]
                 continue
+
+            gate_info = GateInfo(gate_data.name, targets)
+
             if gate_data.is_reset:
-                self._apply_noise(result, self.init, targets)
+                self._apply_noise(result, self.init, gate_info)
             elif gate_data.is_single_qubit_gate:
-                self._apply_noise(result, self.single_qubit, targets)
+                self._apply_noise(result, self.single_qubit, gate_info)
             elif gate_data.is_two_qubit_gate:
-                self._apply_noise(result, self.two_qubit, targets)
+                self._apply_noise(result, self.two_qubit, gate_info)
             elif gate_data.name == "TICK" and instruction.tag != "":
                 match = re.match(r"^([0-9]*\.?[0-9]+)([num]?)s$", instruction.tag)
                 if match is not None:
@@ -109,7 +119,15 @@ class NoiseModel:
                     qubits = list(range(circuit.num_qubits))
                     slm_qubits = [stim.GateTarget(qubit)
                                   for qubit in qubits if qubit not in aod_qubits]
-                    self._apply_noise(result, self.idle, slm_qubits, time=seconds)
-                    self._apply_noise(result, self.idle_aod, [
-                                      stim.GateTarget(q) for q in aod_qubits], time=seconds)
+                    self._apply_noise(
+                        result,
+                        self.idle,
+                        GateInfo("TICK", slm_qubits, seconds=seconds)
+                    )
+                    self._apply_noise(
+                        result,
+                        self.idle_aod,
+                        GateInfo("TICK", [stim.GateTarget(q)
+                                 for q in aod_qubits], seconds=seconds)
+                    )
         return result

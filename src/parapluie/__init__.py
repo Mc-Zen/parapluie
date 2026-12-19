@@ -9,5 +9,5 @@ Provides transformations between several (normalized) quantum weight enumerators
 
 """
 
-from .noise_model import NoiseModel
+from .noise_model import GateInfo, NoiseModel
 from .circuit import *

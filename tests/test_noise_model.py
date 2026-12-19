@@ -2,7 +2,7 @@ import unittest
 
 import stim
 
-from src.parapluie.noise_model import NoiseModel
+from src.parapluie.noise_model import GateInfo, NoiseModel
 
 
 class NoiseModelTests(unittest.TestCase):
@@ -56,12 +56,12 @@ class NoiseModelTests(unittest.TestCase):
 
         self.assertEqual(str(result), str(source))
 
-    def test_callable_noise_receives_circuit_targets_and_time(self):
+    def test_callable_noise_receives_gate_info_and_seconds(self):
         calls = []
 
-        def noise(circuit, targets, time):
-            calls.append((targets, time))
-            circuit.append("Z_ERROR", targets, 0.01)
+        def noise(circuit, gate_info):
+            calls.append(gate_info)
+            circuit.append("Z_ERROR", gate_info.targets, 0.01)
 
         source = stim.Circuit()
         source.append("I", [0], tag="AOD:()")
@@ -71,11 +71,40 @@ class NoiseModelTests(unittest.TestCase):
         result = model.apply(source)
 
         self.assertEqual(len(calls), 1)
-        self.assertEqual([target.value for target in calls[0][0]], [0])
-        self.assertAlmostEqual(calls[0][1], 10e-6)
+        self.assertIsInstance(calls[0], GateInfo)
+        self.assertEqual(calls[0].name, "TICK")
+        self.assertEqual([target.value for target in calls[0].targets], [0])
+        self.assertAlmostEqual(calls[0].seconds, 10e-6)
         self.assertIn("Z_ERROR(0.01) 0", str(result))
 
-    def test_idle_tick_supports_time_prefixes(self):
+    def test_callable_gate_noise_receives_name_and_targets(self):
+        calls = []
+
+        def noise(circuit, gate_info):
+            calls.append(gate_info)
+            circuit.append("Z_ERROR", gate_info.targets, 0.01)
+
+        source = stim.Circuit("""
+            R 0
+            H 1
+            CX 1 2
+        """)
+
+        model = NoiseModel(
+            init=noise,
+            single_qubit=noise,
+            two_qubit=noise,
+        )
+        model.apply(source)
+
+        self.assertEqual([gate_info.name for gate_info in calls], ["R", "H", "CX"])
+        self.assertEqual(
+            [[target.value for target in gate_info.targets] for gate_info in calls],
+            [[0], [1], [1, 2]],
+        )
+        self.assertTrue(all(gate_info.seconds == 0.0 for gate_info in calls))
+
+    def test_idle_tick_supports_seconds_prefixes(self):
         source = stim.Circuit()
         source.append("I", [0, 1, 2], tag="AOD:()")
         source.append("TICK", [], tag="2ns")
@@ -84,8 +113,8 @@ class NoiseModelTests(unittest.TestCase):
         source.append("TICK", [], tag="5s")
         times = []
 
-        def noise(circuit, targets, time):
-            times.append(time)
+        def noise(circuit, gate_info):
+            times.append(gate_info.time)
 
         result = NoiseModel(idle=noise).apply(source)
 
@@ -148,8 +177,11 @@ class NoiseModelTests(unittest.TestCase):
     def test_callable_idle_receives_seconds_for_each_aod_group(self):
         calls = []
 
-        def noise(circuit, targets, time):
-            calls.append(([target.value for target in targets], time))
+        def noise(circuit, gate_info):
+            calls.append((
+                [target.value for target in gate_info.targets],
+                gate_info.seconds,
+            ))
 
         source = stim.Circuit()
         source.append("I", [0, 1, 2], tag="AOD:(1)")
