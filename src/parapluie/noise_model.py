@@ -1,8 +1,10 @@
 """Noise-model helpers for augmenting Stim circuits."""
 
 from typing import Iterable, Callable
+import numpy as np
 import stim
 import re
+
 
 class GateInfo:
     def __init__(self, name: str, targets: list[stim.GateTarget], seconds: float = 0.):
@@ -10,11 +12,10 @@ class GateInfo:
         self.targets = targets
         self.seconds = seconds
 
+
 Noise = None | tuple[str, float | Iterable[float]] | Callable[[
     stim.Circuit, GateInfo], None]
 """Noise specification: none, a named gate with arguments, or a callable."""
-
-
 
 
 class NoiseModel:
@@ -81,6 +82,7 @@ class NoiseModel:
             gate_data = stim.GateData(instruction.name)
             if gate_data.is_noisy_gate:
                 continue
+
             targets = instruction.targets_copy()
             if gate_data.name == "I" and "AOD" in instruction.tag:
                 if instruction.tag == "AOD:()":
@@ -131,3 +133,48 @@ class NoiseModel:
                                  for q in aod_qubits], seconds=seconds)
                     )
         return result
+
+    @staticmethod
+    def dephasing(strength: float):
+        """Creates a dephasing channel with the given ``strength``."""
+        def channel(circuit: stim.Circuit, gate_info: GateInfo):
+            circuit.append("Z_ERROR", gate_info.targets, strength)
+        return channel
+
+    @staticmethod
+    def time_dephasing(T2: float):
+        """Creates a time-dependent dephasing channel with a given ``T2`` 
+        coherence time which translates to an error probability of
+        $(1 - exp(-t/T2)) / 2$ where t is the duration.
+        """
+        def channel(circuit: stim.Circuit, gate_info: GateInfo):
+            probability = (1 - np.exp(-gate_info.seconds/T2)) / 2
+            circuit.append("Z_ERROR", gate_info.targets, probability)
+        return channel
+
+    @staticmethod
+    def depolarizing(strength: float):
+        """Creates a depolarizing (one- or two-qubit, automatically reacting to the gate) 
+        channel with the given ``strength``.
+        """
+        def channel(circuit: stim.Circuit, gate_info: GateInfo):
+            gate_data = stim.GateData(gate_info.name)
+            if gate_info.name == "TICK" or gate_data.is_single_qubit_gate:
+                circuit.append("DEPOLARIZE1", gate_info.targets, strength)
+            else:
+                circuit.append("DEPOLARIZE2", gate_info.targets, strength)
+        return channel
+
+    @staticmethod
+    def state_preparation(strength: float):
+        """Creates a state preparation noise channel that applies Pauli-X noise
+        to Z-basis resets and Pauli-Z noise to X-basis resets with the given ``strength``.
+        """
+        def channel(circuit: stim.Circuit, gate_info: GateInfo):
+            assert gate_info.name in (
+                "R", "RX", "RZ"), f"The noise channel `state_preparation` can only be applied to resets to X and Z basis, found {gate_info.name}."
+            if gate_info.name == "RX":
+                circuit.append("Z_ERROR", gate_info.targets, strength)
+            else:
+                circuit.append("X_ERROR", gate_info.targets, strength)
+        return channel

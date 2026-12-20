@@ -194,6 +194,53 @@ class NoiseModelTests(unittest.TestCase):
         self.assertAlmostEqual(calls[0][1], 250e-9)
         self.assertAlmostEqual(calls[1][1], 250e-9)
 
+    def test_dephasing_preset_appends_z_error(self):
+        source = stim.Circuit("H 0")
+        model = NoiseModel(single_qubit=NoiseModel.dephasing(0.01))
+
+        result = model.apply(source)
+
+        self.assertEqual(str(result), "H 0\nZ_ERROR(0.01) 0")
+
+    def test_time_dephasing_preset_uses_tick_duration(self):
+        source = stim.Circuit()
+        source.append("I", [0], tag="AOD:()")
+        source.append("TICK", [], tag="10ms")
+        model = NoiseModel(idle=NoiseModel.time_dephasing(20e-3))
+
+        result = model.apply(source)
+
+        probability = (1 - 2.718281828459045**-0.5) / 2
+        self.assertIn(f"Z_ERROR({probability:.6f}) 0", str(result))
+
+    def test_depolarizing_preset_handles_single_two_qubit_and_idle(self):
+        source = stim.Circuit()
+        source.append("I", [0], tag="AOD:()")
+        source.append("TICK", [], tag="1us")
+        source.append("H", [0])
+        source.append("CX", [0, 1])
+
+        model = NoiseModel(
+            idle=NoiseModel.depolarizing(0.01),
+            single_qubit=NoiseModel.depolarizing(0.02),
+            two_qubit=NoiseModel.depolarizing(0.03),
+        )
+        result = model.apply(source)
+
+        self.assertIn("DEPOLARIZE1(0.01) 0", str(result))
+        self.assertIn("DEPOLARIZE1(0.02) 0", str(result))
+        self.assertIn("DEPOLARIZE2(0.03) 0 1", str(result))
+
+    def test_state_preparation_preset_distinguishes_reset_bases(self):
+        source = stim.Circuit("R 0\nRX 1\nRY 2")
+        model = NoiseModel(init=NoiseModel.state_preparation(0.04))
+
+        result = model.apply(source)
+
+        self.assertIn("X_ERROR(0.04) 0", str(result))
+        self.assertIn("Z_ERROR(0.04) 1", str(result))
+        self.assertIn("Y_ERROR(0.04) 2", str(result))
+
 
 if __name__ == "__main__":
     unittest.main()

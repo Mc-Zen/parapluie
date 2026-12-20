@@ -1,25 +1,25 @@
 
 # Parapluie
 
-<picture>
+<!-- <picture>
   <source media="(prefers-color-scheme: light)" srcset="https://github.com/Mc-Zen/parapluie/raw/main/docs/media/logo.svg">
   <source media="(prefers-color-scheme: dark)" srcset="https://github.com/Mc-Zen/parapluie/raw/main/docs/media/logo-dark.svg">
   <img alt="parapluie logo" src="https://github.com/Mc-Zen/parapluie/raw/main/docs/media/logo.svg">
-</picture>
+</picture> -->
 
-_Register-based helpers for building and augmenting [Stim](https://github.com/quantumlib/Stim) quantum circuits._
+_Register-based wrapper for building and augmenting [Stim](https://github.com/quantumlib/Stim) quantum circuits._
 
 <!-- [![PyPI Package](https://img.shields.io/pypi/v/parapluie)](https://pypi.org/project/parapluie/) -->
 [![MIT License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Mc-Zen/parapluie/blob/main/LICENSE)
 [![Tests](https://github.com/Mc-Zen/parapluie/actions/workflows/run-tests.yml/badge.svg)](https://github.com/Mc-Zen/parapluie/actions/workflows/run-tests.yml)
 
-Registers facilitate creating and handling large circuits. Gates can be applied to/between entire registers and slices of registers. Measuring a set of qubits returns a `Record` that internally deals with tracking the record indices which makes building detectors and observables much easier.
+Registers facilitate creating and handling large circuits. Gates can be applied to/between entire registers and slices of registers. Measuring a set of qubits returns a `Record` that internally deals with tracking the record indices which makes building detectors and observables easier.
 
 Parapluie provides:
 
 - `RCircuit`, for building Stim circuits with named qubit registers.
 - `Register`, `QubitSlice`, and `Record`, for slicing registers and tracking measurements.
-- `NoiseModel`, for adding reset, gate, and idle noise to a Stim circuit.
+- `NoiseModel`, for adding reset, gate, and idle noise according to a custom circuit-noise model to a Stim circuit.
 
 ## Installation
 
@@ -50,15 +50,15 @@ print(stim_circuit)
 Output:
 
 ```text
-R 0 1
-H 0 1
-CX 0 2
+R 0 1 2 3 4 5
+H 0 1 2
+CX 0 3 1 4 2 5
 ```
 
 Registers are mapped to Stim qubit indices in registration order. Regular gates can be applied with `.append()` just as with `stim.Circuit`, only that 
 - single-qubit operations take a register or qubit slice instead of a list of integers
-- and two-qubit operations take to registers or qubit slices instead of an interleaved list of integers.
-Measurements are instructed with `.measure()`, see below.
+- and two-qubit operations take two registers or qubit slices instead of an interleaved list of integers.
+- Measurements are instructed with `.measure()`, see below.
 
 ### Register slicing
 
@@ -81,7 +81,7 @@ circuit = RCircuit(q)
 circuit.append("CX", q[[0, 2]], q[[1, 3]])
 ```
 
-This example adds `CX 0 1 2 3`.
+This example adds `CX 0 1 2 3` to the circuit.
 
 ### Measurements and feedback
 
@@ -107,7 +107,7 @@ print(circuit.to_stim())
 Through `NoiseModel`, _parapluie_ provides a structured way to add circuit-level noise to a Stim circuit. You define a noise model by specifying noise channels for state preparation, idling, and gates and then apply it to circuit instances.
 
 
-One way to specify a noise channel is to pass Stim noise instructions as `(name, argument)` tuples:
+One way to specify a noise channel is to pass noisy Stim  instructions as `(name, argument)` tuples:
 
 ```python
 from parapluie import NoiseModel
@@ -139,7 +139,7 @@ CZ 0 1
 DEPOLARIZE2(0.002) 0 1
 ```
 
-The available noise fields are:
+The available noise hooks are:
 
 | Field | Applied after |
 | --- | --- |
@@ -176,6 +176,7 @@ Callable noise can use the tick duration, measured in seconds:
 
 ```python
 import stim
+import numpy as np
 from parapluie import GateInfo
 
 T2 = 20e-3
@@ -193,6 +194,31 @@ A callable receives the output circuit and a `GateInfo` object. `GateInfo`
 contains the instruction name in `name`, its Stim targets in `targets`, and the
 timed tick duration in `seconds`. The `seconds` field is `0.0` for
 non-tick instructions.
+
+### Built-in noise presets
+
+`NoiseModel` provides reusable callable noise channels:
+
+| Preset | Description |
+| --- | --- |
+| `dephasing(strength)` | Appends `Z_ERROR` with a fixed probability. |
+| `time_dephasing(T2)` | Appends `Z_ERROR` with probability `(1 - exp(-t/T2)) / 2`, where `t` is the timed tick duration. |
+| `depolarizing(strength)` | Appends one- or two-qubit depolarizing noise, based on the gate. |
+| `state_preparation(strength)` | Appends preparation error noise after reset instructions: `X_ERROR` for Z-basis resets and `Z_ERROR` for X-basis resets. |
+
+Presets can be assigned directly to any matching noise hook:
+
+```python
+model = NoiseModel(
+    init=NoiseModel.state_preparation(0.001),
+    idle=NoiseModel.time_dephasing(T2=20e-3),
+    single_qubit=NoiseModel.depolarizing(0.0001),
+    two_qubit=NoiseModel.depolarizing(0.001),
+)
+```
+
+For fixed dephasing, use `NoiseModel.dephasing(0.01)`. For idle-only
+depolarizing noise, the preset automatically uses `DEPOLARIZE1`.
 
 ---
 
