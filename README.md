@@ -1,11 +1,11 @@
 
 # Parapluie
 
-<!-- <picture>
+<picture>
   <source media="(prefers-color-scheme: light)" srcset="https://github.com/Mc-Zen/parapluie/raw/main/docs/media/logo.svg">
   <source media="(prefers-color-scheme: dark)" srcset="https://github.com/Mc-Zen/parapluie/raw/main/docs/media/logo-dark.svg">
   <img alt="parapluie logo" src="https://github.com/Mc-Zen/parapluie/raw/main/docs/media/logo.svg">
-</picture> -->
+</picture>
 
 _Register-based wrapper for building and augmenting [Stim](https://github.com/quantumlib/Stim) quantum circuits._
 
