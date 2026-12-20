@@ -106,6 +106,15 @@ print(circuit.to_stim())
 
 Through `NoiseModel`, _parapluie_ provides a structured way to add circuit-level noise to a Stim circuit. You define a noise model by specifying noise channels for state preparation, idling, and gates and then apply it to circuit instances.
 
+The available noise hooks are:
+
+| Field | Applied after |
+| --- | --- |
+| `init` | Reset instructions |
+| `single_qubit` | Single-qubit gates |
+| `two_qubit` | Two-qubit gates |
+| `idle` | Idle SLM qubits after a timed `TICK` |
+| `idle_aod` | Idle AOD qubits after a timed `TICK`; defaults to `idle` |   
 
 One way to specify a noise channel is to pass noisy Stim  instructions as `(name, argument)` tuples:
 
@@ -139,17 +148,6 @@ CZ 0 1
 DEPOLARIZE2(0.002) 0 1
 ```
 
-The available noise hooks are:
-
-| Field | Applied after |
-| --- | --- |
-| `init` | Reset instructions |
-| `single_qubit` | Single-qubit gates |
-| `two_qubit` | Two-qubit gates |
-| `idle` | Idle SLM qubits after a timed `TICK` |
-| `idle_aod` | Idle AOD qubits after a timed `TICK`; defaults to `idle` |
-
-Existing noisy Stim instructions are left unchanged.
 
 ### Timed idle noise and custom noise functions
 
@@ -220,10 +218,7 @@ model = NoiseModel(
 For fixed dephasing, use `NoiseModel.dephasing(0.01)`. For idle-only
 depolarizing noise, the preset automatically uses `DEPOLARIZE1`.
 
----
 
 ## License
 
 This library is distributed under the MIT License.
-
-
