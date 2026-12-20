@@ -77,8 +77,14 @@ class NoiseModel:
         self.qubit_ages = [0] * circuit.num_qubits  # in microseconds
         aod_qubits: list[int] = []
         for instruction in circuit:
+            if isinstance(instruction, stim.CircuitRepeatBlock):
+                noisy_block = stim.CircuitRepeatBlock(
+                    instruction.repeat_count,
+                    self.apply(instruction.body_copy())
+                )
+                result.append(noisy_block)
+                continue
             result.append(instruction)
-
             gate_data = stim.GateData(instruction.name)
             if gate_data.is_noisy_gate:
                 continue

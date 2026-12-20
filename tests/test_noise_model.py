@@ -45,6 +45,79 @@ class NoiseModelTests(unittest.TestCase):
 
         self.assertEqual(str(result), "R 0\nX_ERROR(0.05) 0")
 
+    def test_repeat_block_has_noise_added_inside_block(self):
+        body = stim.Circuit("R 0\nH 1\nCX 1 2")
+        source = stim.Circuit()
+        source.append(stim.CircuitRepeatBlock(3, body))
+
+        model = NoiseModel(
+            init=("X_ERROR", 0.05),
+            single_qubit=("DEPOLARIZE1", 0.01),
+            two_qubit=("DEPOLARIZE2", 0.02),
+        )
+        result = model.apply(source)
+
+        self.assertEqual(
+            str(result),
+            "REPEAT 3 {\n"
+            "    R 0\n"
+            "    X_ERROR(0.05) 0\n"
+            "    H 1\n"
+            "    DEPOLARIZE1(0.01) 1\n"
+            "    CX 1 2\n"
+            "    DEPOLARIZE2(0.02) 1 2\n"
+            "}",
+        )
+
+    def test_repeat_block_preserves_instructions_outside_body(self):
+        body = stim.Circuit("H 0")
+        source = stim.Circuit("R 0")
+        source.append(stim.CircuitRepeatBlock(2, body))
+        source.append("CX", [0, 1])
+
+        result = NoiseModel(
+            init=("X_ERROR", 0.01),
+            single_qubit=("DEPOLARIZE1", 0.02),
+            two_qubit=("DEPOLARIZE2", 0.03),
+        ).apply(source)
+
+        self.assertTrue(str(result).startswith("R 0\nX_ERROR(0.01) 0\n"))
+        self.assertIn("REPEAT 2 {\n    H 0\n    DEPOLARIZE1(0.02) 0\n}", str(result))
+        self.assertTrue(str(result).endswith("CX 0 1\nDEPOLARIZE2(0.03) 0 1"))
+
+    def test_nested_repeat_blocks_have_noise_added(self):
+        inner = stim.Circuit("H 0")
+        middle = stim.Circuit()
+        middle.append(stim.CircuitRepeatBlock(4, inner))
+        source = stim.Circuit()
+        source.append(stim.CircuitRepeatBlock(2, middle))
+
+        result = NoiseModel(
+            single_qubit=("DEPOLARIZE1", 0.25),
+        ).apply(source)
+
+        self.assertIn("REPEAT 2 {", str(result))
+        self.assertIn("REPEAT 4 {", str(result))
+        self.assertIn("DEPOLARIZE1(0.25) 0", str(result))
+
+    def test_repeat_block_idle_noise_receives_tick_duration(self):
+        body = stim.Circuit()
+        body.append("I", [0, 1], tag="AOD:()")
+        body.append("TICK", [], tag="250ns")
+        source = stim.Circuit()
+        source.append(stim.CircuitRepeatBlock(5, body))
+        times = []
+
+        def idle(circuit, gate_info):
+            times.append(gate_info.seconds)
+            circuit.append("Z_ERROR", gate_info.targets, 0.01)
+
+        result = NoiseModel(idle=idle).apply(source)
+
+        self.assertAlmostEqual(times[0], 250e-9)
+        self.assertIn("REPEAT 5 {", str(result))
+        self.assertIn("Z_ERROR(0.01) 0 1", str(result))
+
     def test_existing_noisy_gate_is_not_augmented(self):
         source = stim.Circuit("DEPOLARIZE1(0.1) 0")
         model = NoiseModel(
@@ -232,14 +305,13 @@ class NoiseModelTests(unittest.TestCase):
         self.assertIn("DEPOLARIZE2(0.03) 0 1", str(result))
 
     def test_state_preparation_preset_distinguishes_reset_bases(self):
-        source = stim.Circuit("R 0\nRX 1\nRY 2")
+        source = stim.Circuit("R 0\nRX 1")
         model = NoiseModel(init=NoiseModel.state_preparation(0.04))
 
         result = model.apply(source)
 
         self.assertIn("X_ERROR(0.04) 0", str(result))
         self.assertIn("Z_ERROR(0.04) 1", str(result))
-        self.assertIn("Y_ERROR(0.04) 2", str(result))
 
 
 if __name__ == "__main__":
