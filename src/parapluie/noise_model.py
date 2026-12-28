@@ -144,7 +144,8 @@ class NoiseModel:
     def dephasing(strength: float):
         """Creates a dephasing channel with the given ``strength``."""
         def channel(circuit: stim.Circuit, gate_info: GateInfo):
-            circuit.append("Z_ERROR", gate_info.targets, strength)
+            if strength > 0:
+                circuit.append("Z_ERROR", gate_info.targets, strength)
         return channel
 
     @staticmethod
@@ -155,7 +156,8 @@ class NoiseModel:
         """
         def channel(circuit: stim.Circuit, gate_info: GateInfo):
             probability = (1 - np.exp(-gate_info.seconds/T2)) / 2
-            circuit.append("Z_ERROR", gate_info.targets, probability)
+            if probability > 0:
+                circuit.append("Z_ERROR", gate_info.targets, probability)
         return channel
 
     @staticmethod
@@ -164,6 +166,8 @@ class NoiseModel:
         channel with the given ``strength``.
         """
         def channel(circuit: stim.Circuit, gate_info: GateInfo):
+            if strength == 0:
+                return
             gate_data = stim.GateData(gate_info.name)
             if gate_info.name == "TICK" or gate_data.is_single_qubit_gate:
                 circuit.append("DEPOLARIZE1", gate_info.targets, strength)
@@ -177,6 +181,8 @@ class NoiseModel:
         to Z-basis resets and Pauli-Z noise to X-basis resets with the given ``strength``.
         """
         def channel(circuit: stim.Circuit, gate_info: GateInfo):
+            if strength == 0:
+                return
             assert gate_info.name in (
                 "R", "RX", "RZ"), f"The noise channel `state_preparation` can only be applied to resets to X and Z basis, found {gate_info.name}."
             if gate_info.name == "RX":
