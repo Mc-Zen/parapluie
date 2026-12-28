@@ -217,7 +217,7 @@ class RCircuit:
         """
         tag = ""
         if microseconds != None:
-            tag = f"{microseconds}"
+            tag = f"{microseconds}us"
         self.circuit.append("TICK", [], tag=tag)
 
     def aod_pickup(self, qubits: Register | QubitSlice):
