@@ -209,13 +209,16 @@ class RCircuit:
         else:
             self.circuit.append(name, qubit_indices, arg=arg, tag=tag)
 
-    def wait(self, microseconds: float):
+    def wait(self, microseconds: float | None = None):
         """Insert a timed circuit tick.
 
         Args:
             microseconds: Duration represented by the tick.
         """
-        self.circuit.append("TICK", [], tag=f"{microseconds}us")
+        tag = ""
+        if microseconds != None:
+            tag = f"{microseconds}"
+        self.circuit.append("TICK", [], tag=tag)
 
     def aod_pickup(self, qubits: Register | QubitSlice):
         """Mark qubits as picked up by the AOD. If the AOD already holds a set of qubits
