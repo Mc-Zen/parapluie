@@ -313,6 +313,56 @@ class NoiseModelTests(unittest.TestCase):
         self.assertIn("X_ERROR(0.04) 0", str(result))
         self.assertIn("Z_ERROR(0.04) 1", str(result))
 
+    def test_timed_gate_applies_gate_and_idle_noise(self):
+        source = stim.Circuit()
+        source.append("H", [0], tag="100us")
+        source.append("CX", [0, 2])
+
+        model = NoiseModel(
+            idle=("DEPOLARIZE1", 0.01),
+            single_qubit=("DEPOLARIZE1", 0.02),
+        )
+
+        result = model.apply(source)
+
+        self.assertIn("H[100us] 0", str(result))
+        self.assertIn("DEPOLARIZE1(0.02) 0", str(result))
+        self.assertIn("DEPOLARIZE1(0.01) 1 2", str(result))
+
+    def test_multiple_aod_qubits_get_separate_idle_noise(self):
+        source = stim.Circuit()
+        source.append("I", [0, 1, 2, 3], tag="AOD:(1, 3)")
+        source.append("TICK", [], tag="2ms")
+
+        result = NoiseModel(
+            idle=("DEPOLARIZE1", 0.01),
+            idle_aod=("DEPOLARIZE1", 0.02),
+        ).apply(source)
+
+        self.assertIn("DEPOLARIZE1(0.01) 0 2", str(result))
+        self.assertIn("DEPOLARIZE1(0.02) 1 3", str(result))
+
+    def test_tuple_noise_accepts_iterable_arguments(self):
+        source = stim.Circuit("H 0")
+        model = NoiseModel(
+            single_qubit=("PAULI_CHANNEL_1", (0.01, 0.02, 0.03))
+        )
+
+        result = model.apply(source)
+
+        self.assertIn(
+            "PAULI_CHANNEL_1(0.01, 0.02, 0.03) 0",
+            str(result),
+        )
+
+    def test_state_preparation_preset_handles_rz_reset(self):
+        source = stim.Circuit("RZ 0")
+        model = NoiseModel(init=NoiseModel.state_preparation(0.04))
+
+        result = model.apply(source)
+
+        self.assertIn("X_ERROR(0.04) 0", str(result))
+
 
 if __name__ == "__main__":
     unittest.main()
