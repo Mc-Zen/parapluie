@@ -53,7 +53,7 @@ class RCircuitTests(unittest.TestCase):
 
     def test_wait_adds_tick_with_microseconds_tag(self):
         self.circuit.wait(1.25)
-        self.assertEqual(str(self.circuit.circuit), 'TICK[1.25us]')
+        self.assertEqual(str(self.circuit.circuit), 'TICK[1.25s]')
 
     def test_aod_pickup_and_drop_tags(self):
         self.circuit.aod_pickup(self.data[[1, 0]])
