@@ -19,18 +19,37 @@ Noise = None | tuple[str, float | Iterable[float]] | Callable[[
 
 
 class NoiseModel:
-    """Attach reset, idle, and gate noise to a Stim circuit.
+    """Defines a circuit-level noise model for reset, idling, and gate noise.
+    Through `noise_model.apply(Circuit)` the noise model can be applied to a 
+    Stim circuit.
 
-    Tuple noise uses a Stim gate name and probability or argument iterable.
-    Callable noise receives the output circuit and a :class:`GateInfo` containing
-    the gate name, target list, and tick duration in seconds.
+    - Tuple noise arguments uses a Stim gate name and probability or argument,
+      iterable, e.g. `(DEPOLARIZE1, 0.12)`.
+    - Callable noise receives the output circuit and a :class:`GateInfo` containing
+      the gate name, target list, and tick duration in seconds. Example:
+      ```
+      def my_noise(circuit: stim.Circuit, gate_info: GateInfo):
+        if gate_info.name == "H":
+          circuit.append("DEPOLARIZE1", gate_info.targets, 0.12)
+      ```
+      The gate info contains the properties 
+      - `name`: the stim name for the unitary gate that was applied.
+      - `targets`: a list of `stim.GateTarget` objects of all the target qubits
+        that the unitary gate was applied to.
+      - `seconds`: the duration of a tick or gate in seconds when the time was 
+        specified in the gate tag.
+
 
     Args:
-        init: Noise applied after reset instructions.
-        idle: Noise applied to idle SLM qubits.
+        init: Noise applied after reset instructions (`R`, `RX`, `RY`, `RZ`).
+        idle: Noise applied to idle qubits that are not in the AOD during 
+            instructions with a time tag (e.g. `TICK[2ms]` or `H[2us]`). 
+            Supported units are `s`, `ms`, `us`. 
+
         single_qubit: Noise applied after single-qubit gates.
         two_qubit: Noise applied after two-qubit gates.
-        idle_aod: Noise applied to idle AOD qubits. Defaults to ``idle``.
+        idle_aod: Similar to ``idle`` but applied to qubits in the AOD.
+            Defaults to ``idle``.
     """
 
     def __init__(
@@ -75,7 +94,7 @@ class NoiseModel:
         """
         result = stim.Circuit()
         self.qubit_ages = [0] * circuit.num_qubits  # in microseconds
-        aod_qubits: list[int] = []
+        aod_qubits: list[stim.GateTarget] = []
         for instruction in circuit:
             if isinstance(instruction, stim.CircuitRepeatBlock):
                 noisy_block = stim.CircuitRepeatBlock(
@@ -98,21 +117,14 @@ class NoiseModel:
                     if match is not None:
                         contents = match.group(1)
                         aod_qubits = [
-                            int(qubit.strip())
+                            stim.GateTarget(int(qubit.strip()))
                             for qubit in contents.split(",")
                             if qubit.strip()
                         ]
                 continue
 
-            gate_info = GateInfo(gate_data.name, targets)
-
-            if gate_data.is_reset:
-                self._apply_noise(result, self.init, gate_info)
-            elif gate_data.is_single_qubit_gate:
-                self._apply_noise(result, self.single_qubit, gate_info)
-            elif gate_data.is_two_qubit_gate:
-                self._apply_noise(result, self.two_qubit, gate_info)
-            elif gate_data.name == "TICK" and instruction.tag != "":
+            seconds = 0
+            if instruction.tag != "":
                 match = re.match(r"^([0-9]*\.?[0-9]+)([num]?)s$", instruction.tag)
                 if match is not None:
                     value, prefix = match.groups()
@@ -124,20 +136,30 @@ class NoiseModel:
                     elif prefix == "m":
                         value *= 1e-3
                     seconds = value
-                    qubits = list(range(circuit.num_qubits))
-                    slm_qubits = [stim.GateTarget(qubit)
-                                  for qubit in qubits if qubit not in aod_qubits]
-                    self._apply_noise(
-                        result,
-                        self.idle,
-                        GateInfo("TICK", slm_qubits, seconds=seconds)
-                    )
-                    self._apply_noise(
-                        result,
-                        self.idle_aod,
-                        GateInfo("TICK", [stim.GateTarget(q)
-                                 for q in aod_qubits], seconds=seconds)
-                    )
+
+            gate_info = GateInfo(gate_data.name, targets, seconds)
+
+            if gate_data.is_reset:
+                self._apply_noise(result, self.init, gate_info)
+            elif gate_data.is_single_qubit_gate:
+                self._apply_noise(result, self.single_qubit, gate_info)
+            elif gate_data.is_two_qubit_gate:
+                self._apply_noise(result, self.two_qubit, gate_info)
+                
+            if seconds > 0:
+                qubits = [stim.GateTarget(qubit) for qubit in range(circuit.num_qubits)]
+                idle_qubits = [qubit for qubit in qubits if qubit not in targets]
+                slm_qubits = [qubit for qubit in idle_qubits if qubit not in aod_qubits]
+                self._apply_noise(
+                    result,
+                    self.idle,
+                    GateInfo("TICK", slm_qubits, seconds=seconds)
+                )
+                self._apply_noise(
+                    result,
+                    self.idle_aod,
+                    GateInfo("TICK", [q for q in aod_qubits], seconds=seconds)
+                )
         return result
 
     @staticmethod
