@@ -1,18 +1,18 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "parapluie"
-version = "0.2.0"
+version = "0.2.1"
 description = "A stim circuit wrapper with registers"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 authors = [{ name = "Mc-Zen" }]
-license = { file = "LICENSE.txt" }
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering :: Physics",
     "Topic :: Scientific/Engineering :: Mathematics",
@@ -21,7 +21,7 @@ classifiers = [
 keywords = ["quantum information", "stim", "quantum circuits"]
 dependencies = [
     "numpy >= 1.22",
-    "stim >= 1.14",
+    "stim >= 1.15",
 ]
 
 

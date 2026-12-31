@@ -7,15 +7,24 @@ import re
 
 
 class GateInfo:
-    def __init__(self, name: str, targets: list[stim.GateTarget], seconds: float = 0.):
+    def __init__(
+        self,
+        name: str,
+        targets: list[stim.GateTarget],
+        seconds: float = 0.,
+        qubit_age: list[float] | None = None,
+    ):
         self.name = name
         self.targets = targets
         self.seconds = seconds
+        self.qubit_age = qubit_age.copy() if qubit_age is not None else None
 
 
 Noise = None | tuple[str, float | Iterable[float]] | Callable[[
     stim.Circuit, GateInfo], None]
 """Noise specification: none, a named gate with arguments, or a callable."""
+MNoise = None | float | Callable[[GateInfo], float]
+"""Measurement noise specification: none, an error probability, or a callable."""
 
 
 class NoiseModel:
@@ -25,31 +34,32 @@ class NoiseModel:
 
     - Tuple noise arguments uses a Stim gate name and probability or argument,
       iterable, e.g. `(DEPOLARIZE1, 0.12)`.
-    - Callable noise receives the output circuit and a :class:`GateInfo` containing
-      the gate name, target list, and tick duration in seconds. Example:
+    - Gate and idle callbacks receive the output circuit and a :class:`GateInfo`.
       ```
       def my_noise(circuit: stim.Circuit, gate_info: GateInfo):
         if gate_info.name == "H":
           circuit.append("DEPOLARIZE1", gate_info.targets, 0.12)
       ```
-      The gate info contains the properties 
-      - `name`: the stim name for the unitary gate that was applied.
-      - `targets`: a list of `stim.GateTarget` objects of all the target qubits
-        that the unitary gate was applied to.
-      - `seconds`: the duration of a tick or gate in seconds when the time was 
-        specified in the gate tag.
+      - `name` is the Stim operation name.
+      - `targets` lists the Stim targets.
+      - `seconds` is the tagged duration in seconds, or zero for untimed instructions.
+      - `qubit_age` lists ages in seconds at instruction start by Stim qubit number.
+        Ages restart when a reset or single-qubit measurement completes.
+    - Measurement noise uses either a probability or a callable which returns
+      a probability given a :class:`GateInfo`. Existing measurement noise in
+      the circuit takes precedence and is not overwritten.
 
 
     Args:
         init: Noise applied after reset instructions (`R`, `RX`, `RY`, `RZ`).
-        idle: Noise applied to idle qubits that are not in the AOD during 
-            instructions with a time tag (e.g. `TICK[2ms]` or `H[2us]`). 
-            Supported units are `s`, `ms`, `us`. 
+        idle: Noise for inactive SLM qubits during timed instructions, including
+            measurements. Supported units are `s`, `ms`, `us`, and `ns`.
 
         single_qubit: Noise applied after single-qubit gates.
         two_qubit: Noise applied after two-qubit gates.
         idle_aod: Similar to ``idle`` but applied to qubits in the AOD.
             Defaults to ``idle``.
+        measurement: Probability of a readout bit flip.
     """
 
     def __init__(
@@ -58,10 +68,12 @@ class NoiseModel:
         idle: Noise = None,
         single_qubit: Noise = None,
         two_qubit: Noise = None,
-        idle_aod: Noise = None
+        idle_aod: Noise = None,
+        measurement: MNoise = None
     ):
         self.init = init
         self.idle = idle
+        self.measurement = measurement
         self.idle_aod = idle_aod if idle_aod is not None else idle
         self.single_qubit = single_qubit
         self.two_qubit = two_qubit
@@ -84,7 +96,7 @@ class NoiseModel:
             noise(circuit, gate_info)
 
     def apply(self, circuit: stim.Circuit) -> stim.Circuit:
-        """Return a copy of ``circuit`` with configured noise appended.
+        """Return a flattened copy of ``circuit`` with configured noise appended.
 
         Args:
             circuit: Source Stim circuit.
@@ -92,40 +104,38 @@ class NoiseModel:
         Returns:
             A new Stim circuit containing the source instructions and noise.
         """
+        circuit = circuit.flattened()
         result = stim.Circuit()
-        self.qubit_ages = [0] * circuit.num_qubits  # in microseconds
+        num_qubits = circuit.num_qubits
+        aod_qubits_by_tag: dict[str, list[stim.GateTarget]] = {}
+        for instruction in circuit:
+            if instruction.name != "I" or instruction.tag in aod_qubits_by_tag:
+                continue
+            match = re.match(r"AOD:\(([^)]*)\)", instruction.tag)
+            if match is not None:
+                tagged_qubits = [
+                    stim.GateTarget(int(qubit.strip()))
+                    for qubit in match.group(1).split(",")
+                    if qubit.strip()
+                ]
+                aod_qubits_by_tag[instruction.tag] = tagged_qubits
+                for qubit in tagged_qubits:
+                    num_qubits = max(num_qubits, qubit.value + 1)
+
+        self.qubit_ages = [0.0] * num_qubits  # in seconds
         aod_qubits: list[stim.GateTarget] = []
         for instruction in circuit:
-            if isinstance(instruction, stim.CircuitRepeatBlock):
-                noisy_block = stim.CircuitRepeatBlock(
-                    instruction.repeat_count,
-                    self.apply(instruction.body_copy())
-                )
-                result.append(noisy_block)
-                continue
-            result.append(instruction)
             gate_data = stim.GateData(instruction.name)
-            if gate_data.is_noisy_gate:
-                continue
 
             targets = instruction.targets_copy()
             if gate_data.name == "I" and "AOD" in instruction.tag:
-                if instruction.tag == "AOD:()":
-                    aod_qubits = []
-                else:
-                    match = re.match(r"AOD:\(([^)]*)\)", instruction.tag)
-                    if match is not None:
-                        contents = match.group(1)
-                        aod_qubits = [
-                            stim.GateTarget(int(qubit.strip()))
-                            for qubit in contents.split(",")
-                            if qubit.strip()
-                        ]
+                result.append(instruction)
+                aod_qubits = aod_qubits_by_tag.get(instruction.tag, aod_qubits)
                 continue
 
             seconds = 0
             if instruction.tag != "":
-                match = re.match(r"^([0-9]*\.?[0-9]+)([num]?)s$", instruction.tag)
+                match = re.match(r"^([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)([num]?)s$", instruction.tag)
                 if match is not None:
                     value, prefix = match.groups()
                     value = float(value)
@@ -137,29 +147,62 @@ class NoiseModel:
                         value *= 1e-3
                     seconds = value
 
-            gate_info = GateInfo(gate_data.name, targets, seconds)
+            gate_info = GateInfo(gate_data.name, targets, seconds, self.qubit_ages)
+            is_measurement = instruction.num_measurements > 0 and gate_data.name in (
+                "M", "MX", "MY", "MR", "MRX", "MRY", "MXX", "MYY", "MZZ", "MPP",
+            )
+            if is_measurement and self.measurement is not None and not instruction.gate_args_copy():
+                probability = (
+                    self.measurement(gate_info) if callable(self.measurement) else self.measurement
+                )
+                result.append(instruction.name, targets, probability, tag=instruction.tag)
+            else:
+                result.append(instruction)
 
             if gate_data.is_reset:
+                if is_measurement:
+                    gate_info = GateInfo(
+                        gate_data.name.removeprefix("M"),
+                        [stim.GateTarget(target.value) for target in targets],
+                        seconds,
+                        self.qubit_ages,
+                    )
                 self._apply_noise(result, self.init, gate_info)
-            elif gate_data.is_single_qubit_gate:
-                self._apply_noise(result, self.single_qubit, gate_info)
-            elif gate_data.is_two_qubit_gate:
-                self._apply_noise(result, self.two_qubit, gate_info)
-                
+            elif not gate_data.is_noisy_gate:
+                if gate_data.is_single_qubit_gate:
+                    self._apply_noise(result, self.single_qubit, gate_info)
+                elif gate_data.is_two_qubit_gate:
+                    self._apply_noise(result, self.two_qubit, gate_info)
+
             if seconds > 0:
-                qubits = [stim.GateTarget(qubit) for qubit in range(circuit.num_qubits)]
-                idle_qubits = [qubit for qubit in qubits if qubit not in targets]
+                active_qubits = {target.qubit_value for target in targets}
+                idle_qubits = [
+                    stim.GateTarget(qubit)
+                    for qubit in range(circuit.num_qubits)
+                    if qubit not in active_qubits
+                ]
                 slm_qubits = [qubit for qubit in idle_qubits if qubit not in aod_qubits]
                 self._apply_noise(
                     result,
                     self.idle,
-                    GateInfo("TICK", slm_qubits, seconds=seconds)
+                    GateInfo("TICK", slm_qubits, seconds, self.qubit_ages)
                 )
                 self._apply_noise(
                     result,
                     self.idle_aod,
-                    GateInfo("TICK", [q for q in aod_qubits], seconds=seconds)
+                    GateInfo(
+                        "TICK", [q for q in aod_qubits if q.value not in active_qubits],
+                        seconds, self.qubit_ages
+                    )
                 )
+
+            if seconds > 0:
+                for qubit in range(len(self.qubit_ages)):
+                    self.qubit_ages[qubit] += seconds
+            if gate_data.is_reset or gate_data.name in ("M", "MX", "MY"):
+                for target in targets:
+                    if target.is_qubit_target:
+                        self.qubit_ages[target.value] = 0.0
         return result
 
     @staticmethod
