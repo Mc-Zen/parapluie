@@ -45,7 +45,7 @@ class NoiseModelTests(unittest.TestCase):
 
         self.assertEqual(str(result), "R 0\nX_ERROR(0.05) 0")
 
-    def test_repeat_block_has_noise_added_inside_block(self):
+    def test_repeat_block_has_noise_added_per_iteration(self):
         body = stim.Circuit("R 0\nH 1\nCX 1 2")
         source = stim.Circuit()
         source.append(stim.CircuitRepeatBlock(3, body))
@@ -57,17 +57,15 @@ class NoiseModelTests(unittest.TestCase):
         )
         result = model.apply(source)
 
-        self.assertEqual(
-            str(result),
-            "REPEAT 3 {\n"
-            "    R 0\n"
-            "    X_ERROR(0.05) 0\n"
-            "    H 1\n"
-            "    DEPOLARIZE1(0.01) 1\n"
-            "    CX 1 2\n"
-            "    DEPOLARIZE2(0.02) 1 2\n"
-            "}",
+        expected_iteration = (
+            "R 0\n"
+            "X_ERROR(0.05) 0\n"
+            "H 1\n"
+            "DEPOLARIZE1(0.01) 1\n"
+            "CX 1 2\n"
+            "DEPOLARIZE2(0.02) 1 2"
         )
+        self.assertEqual(str(result), "\n".join([expected_iteration] * 3))
 
     def test_repeat_block_preserves_instructions_outside_body(self):
         body = stim.Circuit("H 0")
@@ -82,7 +80,7 @@ class NoiseModelTests(unittest.TestCase):
         ).apply(source)
 
         self.assertTrue(str(result).startswith("R 0\nX_ERROR(0.01) 0\n"))
-        self.assertIn("REPEAT 2 {\n    H 0\n    DEPOLARIZE1(0.02) 0\n}", str(result))
+        self.assertIn("H 0 0\nDEPOLARIZE1(0.02) 0 0\n", str(result))
         self.assertTrue(str(result).endswith("CX 0 1\nDEPOLARIZE2(0.03) 0 1"))
 
     def test_nested_repeat_blocks_have_noise_added(self):
@@ -96,27 +94,30 @@ class NoiseModelTests(unittest.TestCase):
             single_qubit=("DEPOLARIZE1", 0.25),
         ).apply(source)
 
-        self.assertIn("REPEAT 2 {", str(result))
-        self.assertIn("REPEAT 4 {", str(result))
-        self.assertIn("DEPOLARIZE1(0.25) 0", str(result))
+        targets = " ".join(["0"] * 8)
+        self.assertEqual(str(result), f"H {targets}\nDEPOLARIZE1(0.25) {targets}")
 
-    def test_repeat_block_idle_noise_receives_tick_duration(self):
+    def test_repeat_block_idle_noise_receives_tick_duration_and_age(self):
         body = stim.Circuit()
         body.append("I", [0, 1], tag="AOD:()")
         body.append("TICK", [], tag="250ns")
         source = stim.Circuit()
         source.append(stim.CircuitRepeatBlock(5, body))
-        times = []
+        calls = []
 
         def idle(circuit, gate_info):
-            times.append(gate_info.seconds)
+            calls.append(gate_info)
             circuit.append("Z_ERROR", gate_info.targets, 0.01)
 
         result = NoiseModel(idle=idle).apply(source)
 
-        self.assertAlmostEqual(times[0], 250e-9)
-        self.assertIn("REPEAT 5 {", str(result))
-        self.assertIn("Z_ERROR(0.01) 0 1", str(result))
+        self.assertEqual(len(calls), 5)
+        for iteration, gate_info in enumerate(calls):
+            self.assertAlmostEqual(gate_info.seconds, 250e-9, delta=1e-15)
+            self.assertEqual(len(gate_info.qubit_age), 2)
+            for age in gate_info.qubit_age:
+                self.assertAlmostEqual(age, iteration * 250e-9, delta=1e-15)
+        self.assertEqual(str(result).count("Z_ERROR(0.01) 0 1"), 5)
 
     def test_existing_noisy_gate_is_not_augmented(self):
         source = stim.Circuit("DEPOLARIZE1(0.1) 0")
@@ -176,6 +177,24 @@ class NoiseModelTests(unittest.TestCase):
             [[0], [1], [1, 2]],
         )
         self.assertTrue(all(gate_info.seconds == 0.0 for gate_info in calls))
+
+    def test_qubit_age_tracks_time_and_reinitialization(self):
+        source = stim.Circuit("""
+            H[1us] 0
+            TICK[1us]
+            R 0
+            X 1
+            M[1us] 1
+            H 0
+        """)
+        ages = []
+
+        def capture_age(_, gate_info):
+            ages.append(gate_info.qubit_age)
+
+        NoiseModel(single_qubit=capture_age).apply(source)
+
+        self.assertEqual(ages, [[0.0, 0.0], [0.0, 2e-6], [1e-6, 0.0]])
 
     def test_idle_tick_supports_seconds_prefixes(self):
         source = stim.Circuit()

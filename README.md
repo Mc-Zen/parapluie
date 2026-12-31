@@ -108,29 +108,35 @@ Through `NoiseModel`, _parapluie_ provides a structured way to add circuit-level
 
 The available noise hooks are:
 
-| Field | Applied after |
+| Field | When it applies |
 | --- | --- |
-| `init` | Reset instructions |
-| `single_qubit` | Single-qubit gates |
-| `two_qubit` | Two-qubit gates |
-| `idle` | Idle SLM qubits after a timed `TICK` |
-| `idle_aod` | Idle AOD qubits after a timed `TICK`; defaults to `idle` |   
+| `init` | After reset instructions |
+| `single_qubit` | After single-qubit gates |
+| `two_qubit` | After two-qubit gates |
+| `idle` | Inactive SLM qubits during timed instructions, including measurements |
+| `idle_aod` | Inactive AOD qubits during timed instructions, including measurements. Defaults to `idle`. |
+| `measurement` | Readout bit flips |
+
 
 One way to specify a noise channel is to pass noisy Stim  instructions as `(name, argument)` tuples:
+In the case of measurement noise, a probability suffices.
 
 ```python
+import stim
 from parapluie import NoiseModel
 
 noise_model = NoiseModel(
     init=("X_ERROR", 0.01),
     single_qubit=("DEPOLARIZE1", 0.001),
     two_qubit=("DEPOLARIZE2", 0.002),
+    measurement=0.01
 )
 
 circuit = stim.Circuit("""
 R 0 1
 H 0 1
 CZ 0 1 
+M 1
 """)
 
 noisy_circuit = noise_model.apply(circuit)
@@ -146,6 +152,7 @@ H 0 1
 DEPOLARIZE1(0.001) 0 1
 CZ 0 1
 DEPOLARIZE2(0.002) 0 1
+M(0.01) 1
 ```
 
 
@@ -158,9 +165,9 @@ Use `RCircuit.wait()` to add a timed tick. AOD qubits can be marked with
 data = Register(4, "data")
 circuit = RCircuit(data)
 circuit.aod_pickup(data[[0, 1]])
-circuit.wait(10)  # 10 microseconds
+circuit.wait(10e-6)  # 10 microseconds
 circuit.aod_drop()
-circuit.wait(5)   # 5 microseconds
+circuit.wait(5e-6)   # 5 microseconds
 
 model = NoiseModel(
     idle=("DEPOLARIZE1", 0.0001),
@@ -170,7 +177,7 @@ model = NoiseModel(
 noisy_circuit = model.apply(circuit.to_stim())
 ```
 
-Callable noise can use the tick duration, measured in seconds:
+Idle callbacks can use the instruction duration in seconds.
 
 ```python
 import stim
@@ -188,10 +195,11 @@ model = NoiseModel(idle=dephasing)
 noisy_circuit = model.apply(circuit.to_stim())
 ```
 
-A callable receives the output circuit and a `GateInfo` object. `GateInfo`
-contains the instruction name in `name`, its Stim targets in `targets`, and the
-timed tick duration in `seconds`. The `seconds` field is `0.0` for
-non-tick instructions.
+Gate and idle callbacks receive the output circuit and a `GateInfo` with the
+operation `name`, Stim `targets`, and duration in `seconds`. Untimed instructions
+have zero duration. `qubit_age` lists each qubit's age in seconds at instruction
+start, indexed by Stim qubit number. Ages start at zero and restart when a reset
+or single-qubit measurement completes.
 
 ### Built-in noise presets
 
@@ -200,7 +208,7 @@ non-tick instructions.
 | Preset | Description |
 | --- | --- |
 | `dephasing(strength)` | Appends `Z_ERROR` with a fixed probability. |
-| `time_dephasing(T2)` | Appends `Z_ERROR` with probability `(1 - exp(-t/T2)) / 2`, where `t` is the timed tick duration. |
+| `time_dephasing(T2)` | Appends `Z_ERROR` with probability `(1 - exp(-t/T2)) / 2`, where `t` is the instruction duration. |
 | `depolarizing(strength)` | Appends one- or two-qubit depolarizing noise, based on the gate. |
 | `state_preparation(strength)` | Appends preparation error noise after reset instructions: `X_ERROR` for Z-basis resets and `Z_ERROR` for X-basis resets. |
 
